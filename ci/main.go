@@ -217,6 +217,9 @@ func (m *DafsCi) Test(ctx context.Context, source *dagger.Directory) (string, er
 // reaching out fails loudly rather than silently succeeding on a cached artifact.
 func (m *DafsCi) Hermetic(ctx context.Context, source *dagger.Directory) (string, error) {
 	return m.rustBase(source, rustImage).
+		// Its own target dir: vendored sources map to the same artifact names, so sharing one
+		// rebuilds crates in place while Test is still linking against them.
+		WithMountedCache("/src/target", dag.CacheVolume("dafs-cargo-target-hermetic")).
 		WithExec([]string{"sh", "-c", "mkdir -p .cargo && cargo vendor --versioned-dirs vendor > .cargo/config.toml"}).
 		WithExec([]string{"cargo", "build", "--offline", "--all-targets"}).
 		WithExec([]string{"cargo", "test", "--offline"}).
