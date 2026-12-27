@@ -55,6 +55,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -69,7 +70,7 @@ const (
 	// Frontend builds only. Node appears nowhere in the daemon's own build —
 	// the UI bundle is committed, so `cargo build` and `nix build` need no
 	// JavaScript toolchain at all. See UiBundle.
-	nodeImage = "node:24-alpine"
+	nodeImage = "node:26-alpine"
 	// Dynamic scanning. ZAP's baseline is driven from the GitHub workflow,
 	// which has a maintained action for it; nuclei runs in both places.
 	// Pinned to a real release, not :latest, for the same reproducibility
@@ -84,7 +85,7 @@ const (
 	gitleaksImage = "ghcr.io/gitleaks/gitleaks:v8.30.1"
 	// Lints this module's own Go source (see GolangciLint). v2 config format
 	// (ci/.golangci.yml has `version: "2"`).
-	golangciLintImage = "golangci/golangci-lint:v2.12.2"
+	golangciLintImage = "golangci/golangci-lint:v2.16.0"
 	// nix flake check builds/evaluates; NixLint's statix+deadnix are static
 	// analysis that job doesn't do. A container image with nix pre-installed,
 	// not the DeterminateSystems installer action the `nix` GH job uses,
@@ -120,8 +121,10 @@ type DafsCi struct{}
 func (m *DafsCi) rustBase(source *dagger.Directory, image string) *dagger.Container {
 	return dag.Container().
 		From(image).
-		WithMountedCache("/usr/local/cargo/registry", dag.CacheVolume("dafs-cargo-registry")).
-		WithMountedCache("/usr/local/cargo/git", dag.CacheVolume("dafs-cargo-git")).
+		// The whole CARGO_HOME, not only registry/ and git/: cargo's lock file sits next to
+		// them, and without a shared lock parallel checks corrupt each other's downloads.
+		WithEnvVariable("CARGO_HOME", "/cargo").
+		WithMountedCache("/cargo", dag.CacheVolume("dafs-cargo-home")).
 		WithMountedCache("/src/target", dag.CacheVolume("dafs-cargo-target")).
 		WithDirectory("/src", source).
 		WithWorkdir("/src").
@@ -214,6 +217,9 @@ func (m *DafsCi) Test(ctx context.Context, source *dagger.Directory) (string, er
 // reaching out fails loudly rather than silently succeeding on a cached artifact.
 func (m *DafsCi) Hermetic(ctx context.Context, source *dagger.Directory) (string, error) {
 	return m.rustBase(source, rustImage).
+		// Its own target dir: vendored sources map to the same artifact names, so sharing one
+		// rebuilds crates in place while Test is still linking against them.
+		WithMountedCache("/src/target", dag.CacheVolume("dafs-cargo-target-hermetic")).
 		WithExec([]string{"sh", "-c", "mkdir -p .cargo && cargo vendor --versioned-dirs vendor > .cargo/config.toml"}).
 		WithExec([]string{"cargo", "build", "--offline", "--all-targets"}).
 		WithExec([]string{"cargo", "test", "--offline"}).
@@ -741,6 +747,15 @@ func (m *DafsCi) OpengrepScan(ctx context.Context, source *dagger.Directory) (st
 		Stdout(ctx)
 }
 
+// tail keeps the end of a command's output, where the failure is.
+func tail(s string) string {
+	const limit = 4000
+	if len(s) > limit {
+		return "..." + s[len(s)-limit:]
+	}
+	return s
+}
+
 // Check runs the whole suite concurrently and reports a per-check verdict.
 //
 // Every check runs even when an earlier one fails, and the failures are
@@ -794,6 +809,11 @@ func (m *DafsCi) Check(ctx context.Context, source *dagger.Directory, fuzzSecond
 		if r.err != nil {
 			failed++
 			fmt.Fprintf(&report, "FAIL %s: %v\n", r.name, r.err)
+			// The error alone is only an exit code; the reason is in the command's output.
+			var exec *dagger.ExecError
+			if errors.As(r.err, &exec) {
+				fmt.Fprintf(&report, "%s\n%s\n", tail(exec.Stdout), tail(exec.Stderr))
+			}
 		} else {
 			fmt.Fprintf(&report, "PASS %s\n", r.name)
 		}
