@@ -55,6 +55,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -84,7 +85,7 @@ const (
 	gitleaksImage = "ghcr.io/gitleaks/gitleaks:v8.30.1"
 	// Lints this module's own Go source (see GolangciLint). v2 config format
 	// (ci/.golangci.yml has `version: "2"`).
-	golangciLintImage = "golangci/golangci-lint:v2.12.2"
+	golangciLintImage = "golangci/golangci-lint:v2.16.0"
 	// nix flake check builds/evaluates; NixLint's statix+deadnix are static
 	// analysis that job doesn't do. A container image with nix pre-installed,
 	// not the DeterminateSystems installer action the `nix` GH job uses,
@@ -741,6 +742,15 @@ func (m *DafsCi) OpengrepScan(ctx context.Context, source *dagger.Directory) (st
 		Stdout(ctx)
 }
 
+// tail keeps the end of a command's output, where the failure is.
+func tail(s string) string {
+	const limit = 4000
+	if len(s) > limit {
+		return "..." + s[len(s)-limit:]
+	}
+	return s
+}
+
 // Check runs the whole suite concurrently and reports a per-check verdict.
 //
 // Every check runs even when an earlier one fails, and the failures are
@@ -794,6 +804,11 @@ func (m *DafsCi) Check(ctx context.Context, source *dagger.Directory, fuzzSecond
 		if r.err != nil {
 			failed++
 			fmt.Fprintf(&report, "FAIL %s: %v\n", r.name, r.err)
+			// The error alone is only an exit code; the reason is in the command's output.
+			var exec *dagger.ExecError
+			if errors.As(r.err, &exec) {
+				fmt.Fprintf(&report, "%s\n%s\n", tail(exec.Stdout), tail(exec.Stderr))
+			}
 		} else {
 			fmt.Fprintf(&report, "PASS %s\n", r.name)
 		}
