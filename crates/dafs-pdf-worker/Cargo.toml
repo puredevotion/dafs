@@ -10,15 +10,16 @@ authors.workspace = true
 publish = false
 
 [dependencies]
-# default-features off: "image_latest"/"thread_safe" pull in the `image` crate
-# and a thread-safety layer this process needs neither of — one request, one
-# thread, then exit (see src/main.rs's module docs). Pinned to a specific
+# default-features off: "image_latest" pulls in the `image` crate, which this
+# process does not need. "thread_safe" is required although the worker has one
+# thread: since 0.9.7 `Pdfium::new` only calls FPDF_InitLibrary with it on, and
+# without it the first call into Pdfium segfaults. Pinned to a specific
 # Pdfium API version (rather than "pdfium_latest") because the binding set
 # must not reference symbols newer than the shared library this crate
 # vendors and embeds (see vendor/NOTICE.md and src/main.rs's
 # `PDFIUM_SO_BYTES`) — an older, compatible binding set against a newer
 # runtime library is safe; the reverse is not.
-pdfium-render = { version = "0.9", default-features = false, features = ["pdfium_7543"] }
+pdfium-render = { version = "0.9", default-features = false, features = ["pdfium_7543", "thread_safe"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 whatlang = "0.18.0"
