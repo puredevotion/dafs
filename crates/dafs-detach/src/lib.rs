@@ -21,7 +21,6 @@
 #![deny(unsafe_code)]
 
 use std::io;
-use std::os::unix::io::AsRawFd;
 use std::path::Path;
 
 use nix::unistd::ForkResult;
@@ -68,9 +67,9 @@ fn redirect_stdio(log_path: &Path) -> io::Result<()> {
     let devnull = std::fs::OpenOptions::new().read(true).open("/dev/null")?;
     let log = std::fs::OpenOptions::new().create(true).append(true).open(log_path)?;
 
-    nix::unistd::dup2(devnull.as_raw_fd(), 0).map_err(to_io_error)?;
-    nix::unistd::dup2(log.as_raw_fd(), 1).map_err(to_io_error)?;
-    nix::unistd::dup2(log.as_raw_fd(), 2).map_err(to_io_error)?;
+    nix::unistd::dup2_stdin(&devnull).map_err(to_io_error)?;
+    nix::unistd::dup2_stdout(&log).map_err(to_io_error)?;
+    nix::unistd::dup2_stderr(&log).map_err(to_io_error)?;
 
     Ok(())
 }

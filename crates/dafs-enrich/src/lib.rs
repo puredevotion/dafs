@@ -209,6 +209,25 @@ struct ModelReply {
     classification: Option<String>,
 }
 
+fn post_json(url: &str, request: &impl Serialize, config: &Config) -> Result<String, EnrichError> {
+    // No proxy: ureq 3 reads HTTP(S)_PROXY by default, which would reroute document text.
+    let mut req = ureq::post(url).config().timeout_global(Some(config.timeout)).proxy(None).build();
+    if let Some(key) = &config.api_key {
+        req = req.header("Authorization", format!("Bearer {key}"));
+    }
+
+    let mut response = req.send_json(request).map_err(|e| match e {
+        ureq::Error::StatusCode(status) => {
+            EnrichError::Status { base_url: config.base_url.clone(), status }
+        }
+        other => {
+            EnrichError::Connection { base_url: config.base_url.clone(), source: Box::new(other) }
+        }
+    })?;
+
+    response.body_mut().read_to_string().map_err(|e| EnrichError::Body(e.into_io()))
+}
+
 /// Send `text` to the configured endpoint and parse its structured reply.
 ///
 /// `text` is truncated to [`MAX_INPUT_CHARS`] (at a `char` boundary — see
@@ -231,21 +250,7 @@ pub fn enrich(text: &str, config: &Config) -> Result<Enrichment, EnrichError> {
         temperature: 0.2,
     };
 
-    let mut req = ureq::post(&url).timeout(config.timeout);
-    if let Some(key) = &config.api_key {
-        req = req.set("Authorization", &format!("Bearer {key}"));
-    }
-
-    let response = req.send_json(&request).map_err(|e| match e {
-        ureq::Error::Status(status, _) => {
-            EnrichError::Status { base_url: config.base_url.clone(), status }
-        }
-        other => {
-            EnrichError::Connection { base_url: config.base_url.clone(), source: Box::new(other) }
-        }
-    })?;
-
-    let body = response.into_string().map_err(EnrichError::Body)?;
+    let body = post_json(&url, &request, config)?;
     parse_chat_response(&body)
 }
 
@@ -300,21 +305,7 @@ pub fn embed(text: &str, config: &Config) -> Result<Vec<f32>, EnrichError> {
 
     let request = EmbeddingRequest { model: &embedding_config.model, input: &capped };
 
-    let mut req = ureq::post(&url).timeout(config.timeout);
-    if let Some(key) = &config.api_key {
-        req = req.set("Authorization", &format!("Bearer {key}"));
-    }
-
-    let response = req.send_json(&request).map_err(|e| match e {
-        ureq::Error::Status(status, _) => {
-            EnrichError::Status { base_url: config.base_url.clone(), status }
-        }
-        other => {
-            EnrichError::Connection { base_url: config.base_url.clone(), source: Box::new(other) }
-        }
-    })?;
-
-    let body = response.into_string().map_err(EnrichError::Body)?;
+    let body = post_json(&url, &request, config)?;
     parse_embedding_response(&body, &embedding_config.model, embedding_config.dimensions)
 }
 

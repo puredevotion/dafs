@@ -640,10 +640,15 @@ fn observe(
         // Applied before polling for filesystem changes: a root just added
         // needs its initial scan done before the watch on it means anything.
         while let Ok(cmd) = command_rx.try_recv() {
-            apply_watch_command(&conn, &mut interner, &mut watch, &mut roots, &options, cmd);
-            if let Ok(mut shared) = shared_roots.lock() {
-                *shared = roots.clone();
-            }
+            apply_watch_command(
+                &conn,
+                &mut interner,
+                &mut watch,
+                &mut roots,
+                &shared_roots,
+                &options,
+                cmd,
+            );
         }
 
         // A short poll so shutdown is responsive; the debounce inside Watch is
@@ -671,6 +676,7 @@ fn apply_watch_command(
     interner: &mut dafs_store::paths::Interner,
     watch: &mut dafs_scan::watch::Watch,
     roots: &mut Vec<PathBuf>,
+    shared_roots: &Mutex<Vec<PathBuf>>,
     options: &dafs_scan::ScanOptions,
     cmd: watch_adapter::WatchCommand,
 ) {
@@ -728,6 +734,11 @@ fn apply_watch_command(
     let mut errors = Vec::new();
     for root in new_roots {
         add_one(conn, interner, watch, roots, options, root, &mut errors);
+    }
+
+    // Before the reply: the caller reads the shared list as soon as it arrives.
+    if let Ok(mut shared) = shared_roots.lock() {
+        *shared = roots.clone();
     }
 
     let result = if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) };

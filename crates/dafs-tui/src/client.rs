@@ -98,7 +98,12 @@ pub struct Client {
 
 impl Client {
     pub fn new(base_url: String) -> Self {
-        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(2)).build();
+        // No proxy: ureq 3 reads HTTP_PROXY by default, and the daemon is usually on loopback.
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(2)))
+            .proxy(None)
+            .build()
+            .into();
         Self { base_url, agent }
     }
 
@@ -108,7 +113,7 @@ impl Client {
 
     pub fn poll(&self, event_limit: u32) -> Status {
         let readyz = self.agent.get(&self.url("/readyz")).call();
-        let connected = readyz.is_ok() || matches!(&readyz, Err(ureq::Error::Status(_, _)));
+        let connected = readyz.is_ok() || matches!(&readyz, Err(ureq::Error::StatusCode(_)));
 
         if !connected {
             let error = readyz.err().map(|e| e.to_string());
@@ -117,7 +122,7 @@ impl Client {
 
         let ready = readyz
             .ok()
-            .and_then(|r| r.into_json::<ReadyzResp>().ok())
+            .and_then(|mut r| r.body_mut().read_json::<ReadyzResp>().ok())
             .map(|r| r.ready)
             .unwrap_or(false);
 
@@ -126,24 +131,24 @@ impl Client {
             .get(&self.url("/version"))
             .call()
             .ok()
-            .and_then(|r| r.into_json::<VersionResp>().ok());
+            .and_then(|mut r| r.body_mut().read_json::<VersionResp>().ok());
 
         let metrics = self
             .agent
             .get(&self.url("/metrics"))
             .call()
             .ok()
-            .and_then(|r| r.into_string().ok())
+            .and_then(|mut r| r.body_mut().read_to_string().ok())
             .map(|body| parse_prometheus(&body))
             .unwrap_or_default();
 
         let events = self
             .agent
             .get(&self.url("/events"))
-            .query("limit", &event_limit.to_string())
+            .query("limit", event_limit.to_string())
             .call()
             .ok()
-            .and_then(|r| r.into_json::<EventsResp>().ok())
+            .and_then(|mut r| r.body_mut().read_json::<EventsResp>().ok())
             .map(|r| r.events)
             .unwrap_or_default();
 
@@ -152,17 +157,17 @@ impl Client {
             .get(&self.url("/watch"))
             .call()
             .ok()
-            .and_then(|r| r.into_json::<WatchResp>().ok())
+            .and_then(|mut r| r.body_mut().read_json::<WatchResp>().ok())
             .map(|r| r.roots)
             .unwrap_or_default();
 
         let log_lines = self
             .agent
             .get(&self.url("/logs"))
-            .query("limit", &LOG_FETCH_LIMIT.to_string())
+            .query("limit", LOG_FETCH_LIMIT.to_string())
             .call()
             .ok()
-            .and_then(|r| r.into_json::<LogsResp>().ok())
+            .and_then(|mut r| r.body_mut().read_json::<LogsResp>().ok())
             .map(|r| r.lines)
             .unwrap_or_default();
 

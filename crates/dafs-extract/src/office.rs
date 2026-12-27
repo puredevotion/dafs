@@ -156,7 +156,8 @@ fn read_core_properties(zip: &mut Archive<'_>) -> (Option<String>, Option<String
         return (None, None);
     };
 
-    let mut reader = Reader::from_reader(bytes.as_slice());
+    let xml = String::from_utf8_lossy(&bytes);
+    let mut reader = Reader::from_str(&xml);
     reader.config_mut().trim_text(true);
 
     let mut title = None;
@@ -167,21 +168,17 @@ fn read_core_properties(zip: &mut Archive<'_>) -> (Option<String>, Option<String
         match reader.read_event() {
             Ok(Event::Start(e)) => {
                 current = match e.local_name().as_ref() {
-                    b"title" => Some(true),
-                    b"creator" => Some(false),
+                    "title" => Some(true),
+                    "creator" => Some(false),
                     _ => None,
                 };
             }
             Ok(Event::Text(t)) => {
-                if let (Some(want_title), Ok(text)) = (current, t.decode()) {
-                    let text = text.into_owned();
-                    if !text.is_empty() {
-                        if want_title {
-                            title.get_or_insert(text);
-                        } else {
-                            author.get_or_insert(text);
-                        }
-                    }
+                if let Some(want_title) = current
+                    && !t.is_empty()
+                {
+                    let slot = if want_title { &mut title } else { &mut author };
+                    slot.get_or_insert_with(|| t.to_string());
                 }
             }
             Ok(Event::End(_)) => current = None,
@@ -201,7 +198,8 @@ fn read_shared_strings(zip: &mut Archive<'_>) -> Vec<String> {
         return Vec::new();
     };
 
-    let mut reader = Reader::from_reader(bytes.as_slice());
+    let xml = String::from_utf8_lossy(&bytes);
+    let mut reader = Reader::from_str(&xml);
     reader.config_mut().trim_text(false);
 
     let mut strings = Vec::new();
@@ -211,20 +209,16 @@ fn read_shared_strings(zip: &mut Archive<'_>) -> Vec<String> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                b"si" => current.clear(),
-                b"t" => in_text = true,
+                "si" => current.clear(),
+                "t" => in_text = true,
                 _ => {}
             },
             Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"si" => strings.push(std::mem::take(&mut current)),
-                b"t" => in_text = false,
+                "si" => strings.push(std::mem::take(&mut current)),
+                "t" => in_text = false,
                 _ => {}
             },
-            Ok(Event::Text(t)) if in_text => {
-                if let Ok(s) = t.decode() {
-                    current.push_str(&s);
-                }
-            }
+            Ok(Event::Text(t)) if in_text => current.push_str(&t),
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
@@ -246,7 +240,9 @@ fn read_shared_strings(zip: &mut Archive<'_>) -> Vec<String> {
 /// than discarding it, and the zip-level read already failed loudly for
 /// genuinely missing parts.
 fn extract_paragraph_text(xml: &[u8]) -> String {
-    let mut reader = Reader::from_reader(xml);
+    // Lossy: quick-xml stops at the first invalid UTF-8 byte, which would drop the rest of the part.
+    let xml = String::from_utf8_lossy(xml);
+    let mut reader = Reader::from_str(&xml);
     reader.config_mut().trim_text(false);
 
     let mut out = String::new();
@@ -254,17 +250,13 @@ fn extract_paragraph_text(xml: &[u8]) -> String {
 
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) if e.local_name().as_ref() == b"t" => in_text = true,
+            Ok(Event::Start(e)) if e.local_name().as_ref() == "t" => in_text = true,
             Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"t" => in_text = false,
-                b"p" => out.push('\n'),
+                "t" => in_text = false,
+                "p" => out.push('\n'),
                 _ => {}
             },
-            Ok(Event::Text(t)) if in_text => {
-                if let Ok(s) = t.decode() {
-                    out.push_str(&s);
-                }
-            }
+            Ok(Event::Text(t)) if in_text => out.push_str(&t),
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
@@ -279,7 +271,9 @@ fn extract_paragraph_text(xml: &[u8]) -> String {
 /// other cell types are skipped deliberately — a spreadsheet's numbers
 /// aren't "body text" in the sense `word_count`/`language` care about.
 fn extract_sheet_text(xml: &[u8], shared: &[String]) -> String {
-    let mut reader = Reader::from_reader(xml);
+    // Lossy: quick-xml stops at the first invalid UTF-8 byte, which would drop the rest of the part.
+    let xml = String::from_utf8_lossy(xml);
+    let mut reader = Reader::from_str(&xml);
     reader.config_mut().trim_text(false);
 
     let mut out = String::new();
@@ -290,34 +284,28 @@ fn extract_sheet_text(xml: &[u8], shared: &[String]) -> String {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                b"c" => {
-                    cell_is_shared = e
-                        .try_get_attribute("t")
-                        .ok()
-                        .flatten()
-                        .is_some_and(|a| a.value.as_ref() == b"s".as_slice());
+                "c" => {
+                    cell_is_shared =
+                        e.try_get_attribute("t").ok().flatten().is_some_and(|a| a.value == "s");
                 }
-                b"t" => in_inline_text = true,
-                b"v" => in_shared_value = cell_is_shared,
+                "t" => in_inline_text = true,
+                "v" => in_shared_value = cell_is_shared,
                 _ => {}
             },
             Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"t" => {
+                "t" => {
                     in_inline_text = false;
                     out.push(' ');
                 }
-                b"v" => in_shared_value = false,
-                b"row" => out.push('\n'),
+                "v" => in_shared_value = false,
+                "row" => out.push('\n'),
                 _ => {}
             },
             Ok(Event::Text(t)) => {
                 if in_inline_text {
-                    if let Ok(s) = t.decode() {
-                        out.push_str(&s);
-                    }
+                    out.push_str(&t);
                 } else if in_shared_value
-                    && let Ok(s) = t.decode()
-                    && let Ok(idx) = s.parse::<usize>()
+                    && let Ok(idx) = t.parse::<usize>()
                     && let Some(resolved) = shared.get(idx)
                 {
                     out.push_str(resolved);
@@ -366,6 +354,17 @@ mod tests {
         }
         zip.finish().expect("finish");
         cursor.into_inner()
+    }
+
+    #[test]
+    fn invalid_utf8_in_one_run_keeps_the_text_after_it() {
+        let docx =
+            b"<w:p><w:r><w:t>bad \xff</w:t></w:r></w:p><w:p><w:r><w:t>good</w:t></w:r></w:p>";
+        assert_eq!(extract_paragraph_text(docx), "bad \u{fffd}\ngood\n");
+
+        let sheet = b"<row><c t=\"inlineStr\"><is><t>bad \xff</t></is></c></row>\
+            <row><c t=\"s\"><v>0</v></c></row>";
+        assert_eq!(extract_sheet_text(sheet, &["good".into()]), "bad \u{fffd} \ngood \n");
     }
 
     const CORE_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
