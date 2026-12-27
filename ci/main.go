@@ -70,7 +70,7 @@ const (
 	// Frontend builds only. Node appears nowhere in the daemon's own build —
 	// the UI bundle is committed, so `cargo build` and `nix build` need no
 	// JavaScript toolchain at all. See UiBundle.
-	nodeImage = "node:24-alpine"
+	nodeImage = "node:26-alpine"
 	// Dynamic scanning. ZAP's baseline is driven from the GitHub workflow,
 	// which has a maintained action for it; nuclei runs in both places.
 	// Pinned to a real release, not :latest, for the same reproducibility
@@ -121,8 +121,10 @@ type DafsCi struct{}
 func (m *DafsCi) rustBase(source *dagger.Directory, image string) *dagger.Container {
 	return dag.Container().
 		From(image).
-		WithMountedCache("/usr/local/cargo/registry", dag.CacheVolume("dafs-cargo-registry")).
-		WithMountedCache("/usr/local/cargo/git", dag.CacheVolume("dafs-cargo-git")).
+		// The whole CARGO_HOME, not only registry/ and git/: cargo's lock file sits next to
+		// them, and without a shared lock parallel checks corrupt each other's downloads.
+		WithEnvVariable("CARGO_HOME", "/cargo").
+		WithMountedCache("/cargo", dag.CacheVolume("dafs-cargo-home")).
 		WithMountedCache("/src/target", dag.CacheVolume("dafs-cargo-target")).
 		WithDirectory("/src", source).
 		WithWorkdir("/src").
