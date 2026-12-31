@@ -24,7 +24,7 @@ walkdir = "2"
 # Filesystem notifications. Pinned to the 8.x stable line rather than the 9.0
 # release candidate: this is the component that decides whether a user's change
 # is noticed at all, and an RC is not the place to find out it regressed.
-notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 
 dafs-alloc = { path = "../dafs-alloc" }
 
