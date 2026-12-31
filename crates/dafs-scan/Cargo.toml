@@ -19,7 +19,7 @@ dafs-store = { path = "../dafs-store" }
 rusqlite.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-walkdir = "2"
+walkdir = "3"
 
 # Filesystem notifications. Pinned to the 8.x stable line rather than the 9.0
 # release candidate: this is the component that decides whether a user's change
