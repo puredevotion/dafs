@@ -415,7 +415,7 @@ jobs:
           cache-dependency-path: ci/go.sum
       # Built from source with this job's Go 1.27.4. v2.12.2 couldn't type-check go1.27's stdlib;
       # v2.15.0 and later can.
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           working-directory: ci
           version: v2.16.0
